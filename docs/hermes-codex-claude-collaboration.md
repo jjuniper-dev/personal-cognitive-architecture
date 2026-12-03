@@ -55,6 +55,9 @@ and verified:
 Until then, use a paste-ready or manually initiated handoff between the
 existing PCA/Codex/Claude surfaces and label it as such.
 
+Current gate result and release exclusion: see
+[`hermes-adapter-release-gate.md`](hermes-adapter-release-gate.md).
+
 ## Evidence sources
 
 - `agents/agent-registry.md` lists Claude Code, Codex, WF-Dispatch, and the
