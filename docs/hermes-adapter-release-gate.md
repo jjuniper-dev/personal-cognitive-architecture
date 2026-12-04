@@ -55,6 +55,11 @@ header `X-Hermes-Session-Id: api-f06a487dd67ece7d`. The interface and bounded
 runtime seam are identified, but a PCA adapter mapping and end-to-end PCA audit
 correlation remain unverified.
 
+The proposed PCA-side request, result, authorization, failure, and audit
+contract is documented in
+[`hermes-pca-adapter-contract.md`](hermes-pca-adapter-contract.md). It remains
+unimplemented and does not change the release gate.
+
 `pca` #1356 mentions Hermes only as an external design influence (learned
 skills, persistent experience, provider portability). It does not describe a
 Hermes implementation, endpoint, or adapter in PCA.
