@@ -48,10 +48,12 @@ not establish the endpoint in the first retry.
 
 A fresh disposable run using those environment variables returned `GET
 /health` HTTP 200 and reported Hermes Agent `v0.23.5`. The image's default
-interactive lifecycle then exited before the mock-provider handoff could be
-submitted. The interface is therefore identified, but a PCA adapter mapping,
-stable headless runtime procedure, and end-to-end correlation remain
-unverified.
+interactive lifecycle was unsuitable for the test; the documented supervised
+`gateway run` form provided a stable headless runtime. A local mock-provider
+handoff then returned HTTP 200 with `synthetic-hermes-ok` and Hermes session
+header `X-Hermes-Session-Id: api-f06a487dd67ece7d`. The interface and bounded
+runtime seam are identified, but a PCA adapter mapping and end-to-end PCA audit
+correlation remain unverified.
 
 `pca` #1356 mentions Hermes only as an external design influence (learned
 skills, persistent experience, provider portability). It does not describe a
@@ -76,7 +78,8 @@ An approved temporary container was run from the pinned digest with
 | `GET /health` | PASS: HTTP 200; `platform: hermes-agent`; `version: 0.23.5` |
 | Unauthenticated `GET /v1/capabilities` | PASS: HTTP 401 `gateway_auth_failed` |
 | Provider/model handoff | NOT RUN: logs reported `nous_auth_missing`; no credentials were supplied |
-| Environment-variable configuration retry | PARTIAL: `/health` returned HTTP 200, but the default interactive container lifecycle exited before the local mock-provider handoff |
+| Environment-variable configuration retry | PASS: supervised `gateway run` exposed `/health` HTTP 200 and completed one local mock-provider handoff; the temporary container was removed |
+| Synthetic handoff | PASS: `POST /v1/chat/completions` returned HTTP 200 with `synthetic-hermes-ok`; the mock received marker `PCA_SYNTHETIC_HANDOFF_20261203`; Hermes returned session header `X-Hermes-Session-Id: api-f06a487dd67ece7d` |
 
 No external communication or durable personal-data write was possible in this
 test. Evidence is recorded in issue #60.
@@ -86,18 +89,17 @@ test. Evidence is recorded in issue #60.
 | # | Criterion | Result | Evidence |
 |---|---|---|---|
 | 1 | Hermes implementation or service, exact version/revision, and runtime location identified | **PASS**: Hermes Agent `v0.23.5`, immutable image digest, and Ryzen Docker location verified | Authorized host inventory above; official Docker Hub manifest |
-| 2 | Submission and result interface documented, including failure behaviour and correlation/audit identifiers | **PARTIAL**: the tagged OpenAI-compatible HTTP interface and bearer-auth failure behavior are identified; PCA adapter mapping, headless runtime procedure, and end-to-end correlation are not verified | Tagged v0.23.5 API-server docs; runtime inspection above |
+| 2 | Submission and result interface documented, including failure behaviour and correlation/audit identifiers | **PARTIAL**: the tagged OpenAI-compatible HTTP interface, failure behavior, and Hermes session correlation are verified; PCA adapter mapping and end-to-end PCA audit correlation are not verified | Tagged v0.23.5 API-server docs; synthetic handoff above |
 | 3 | Authentication and authorization boundaries verified, without adding or exposing credentials | **PARTIAL**: API bearer-auth rejection is verified; configured provider authorization is not present or tested | Runtime test above |
-| 4 | One bounded synthetic handoff run (no production dispatch, external communication, or durable personal-data writes) | **PARTIAL**: isolated startup/health/auth test passed; model handoff was not run because no provider credentials were supplied | Runtime test above |
+| 4 | One bounded synthetic handoff run (no production dispatch, external communication, or durable personal-data writes) | **PASS**: supervised isolated gateway submitted one marked request to a local mock and returned `synthetic-hermes-ok`; no credentials or external network were used | Synthetic handoff above; issue #60 evidence |
 | 5 | Result recorded in release documentation, with Hermes excluded from release claims until 1 to 4 pass | **PASS** | This document |
 
 ## Re-qualification path
 
 To progress this gate, define the PCA adapter mapping against the tagged
-v0.23.5 API-server protocol and establish a stable headless gateway lifecycle
-using the documented environment configuration. Then run an end-to-end
-synthetic handoff using a local mock provider rather than real credentials.
-Record request/session IDs, failure behavior, and result correlation in the
-table above. Guardrails from #60
+v0.23.5 API-server protocol and document the real deployment authorization
+boundary. Then connect the PCA request, Hermes session/run, provider result,
+and PCA audit record in a further synthetic test. Record request/session IDs,
+failure behavior, and result correlation in the table above. Guardrails from #60
 continue to apply: documentation and synthetic verification only, and no Vault,
 broker, credential, deployment, or production workflow changes.
