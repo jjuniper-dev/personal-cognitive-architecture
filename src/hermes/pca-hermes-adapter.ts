@@ -41,6 +41,27 @@ export interface PcaHermesResult {
   auditRef: string;
 }
 
+export interface PcaHermesAuditRecord {
+  auditRef: string;
+  pcaRequestId?: string;
+  pcaWorkPackageId?: string;
+  approvalRef?: string;
+  idempotencyKey?: string;
+  outcome: AuditOutcome;
+  adapterRevision: string;
+  endpointLabel: string;
+  hermesSessionId?: string;
+  hermesResponseId?: string;
+  httpStatus?: number;
+  retryCount: number;
+  startedAt: string;
+  completedAt: string;
+}
+
+export interface PcaHermesAuditSink {
+  record(record: PcaHermesAuditRecord): Promise<void> | void;
+}
+
 export type AuditOutcome =
   | "completed"
   | "rejected_before_dispatch"
@@ -66,68 +87,124 @@ export class PcaHermesAdapter {
     private readonly transport: HermesTransport,
     private readonly apiKey: string,
     private readonly model = "hermes-agent",
-    private readonly idFactory: () => string = () => crypto.randomUUID()
+    private readonly idFactory: () => string = () => crypto.randomUUID(),
+    private readonly auditSink: PcaHermesAuditSink = { record: () => undefined }
   ) {}
 
   async submit(request: PcaHermesRequest): Promise<PcaHermesResult> {
-    this.validate(request);
+    const startedAt = new Date().toISOString();
+    const auditRef = `audit-${this.idFactory()}`;
 
-    const response = await this.transport.submitChat(
-      {
-        model: this.model,
-        messages: [{ role: "user", content: request.input }],
-        stream: false,
-      },
-      {
-        authorization: `Bearer ${this.apiKey}`,
-        idempotencyKey: request.idempotencyKey,
+    try {
+      this.validate(request);
+
+      const response = await this.transport.submitChat(
+        {
+          model: this.model,
+          messages: [{ role: "user", content: request.input }],
+          stream: false,
+        },
+        {
+          authorization: `Bearer ${this.apiKey}`,
+          idempotencyKey: request.idempotencyKey,
+        }
+      );
+
+      if (response.status === 401 || response.status === 403) {
+        throw new HermesAdapterError(
+          "authorization_failed",
+          "Hermes authorization failed",
+          response.status
+        );
       }
-    );
+      if (response.status >= 400) {
+        throw new HermesAdapterError(
+          response.status >= 500 ? "hermes_execution_failed" : "hermes_request_rejected",
+          `Hermes request failed with HTTP ${response.status}`,
+          response.status
+        );
+      }
 
-    if (response.status === 401 || response.status === 403) {
-      throw new HermesAdapterError(
-        "authorization_failed",
-        "Hermes authorization failed",
-        response.status
-      );
-    }
-    if (response.status >= 400) {
-      throw new HermesAdapterError(
-        response.status >= 500 ? "hermes_execution_failed" : "hermes_request_rejected",
-        `Hermes request failed with HTTP ${response.status}`,
-        response.status
-      );
-    }
+      const body = response.body as {
+        id?: unknown;
+        choices?: Array<{ message?: { content?: unknown } }>;
+        usage?: unknown;
+      };
+      const sessionId = response.headers["x-hermes-session-id"];
+      const responseId = typeof body.id === "string" ? body.id : undefined;
+      const output = body.choices?.[0]?.message?.content;
 
-    const body = response.body as {
-      id?: unknown;
-      choices?: Array<{ message?: { content?: unknown } }>;
-      usage?: unknown;
-    };
-    const sessionId = response.headers["x-hermes-session-id"];
-    const responseId = typeof body.id === "string" ? body.id : undefined;
-    const output = body.choices?.[0]?.message?.content;
+      if (!sessionId || !responseId) {
+        throw new HermesAdapterError(
+          "correlation_missing",
+          "Hermes response did not include session and response identifiers"
+        );
+      }
+      if (typeof output !== "string") {
+        throw new HermesAdapterError("normalization_failed", "Hermes response had no text output");
+      }
 
-    if (!sessionId || !responseId) {
-      throw new HermesAdapterError(
-        "correlation_missing",
-        "Hermes response did not include session and response identifiers"
-      );
-    }
-    if (typeof output !== "string") {
-      throw new HermesAdapterError("normalization_failed", "Hermes response had no text output");
-    }
+      await this.recordAudit({
+        auditRef,
+        request,
+        outcome: "completed",
+        hermesSessionId: sessionId,
+        hermesResponseId: responseId,
+        httpStatus: response.status,
+        startedAt,
+      });
 
-    return {
-      pcaRequestId: request.pcaRequestId,
-      pcaWorkPackageId: request.pcaWorkPackageId,
-      hermesSessionId: sessionId,
-      hermesResponseId: responseId,
-      status: "completed",
-      output,
-      providerUsage: body.usage ?? null,
-      auditRef: `audit-${this.idFactory()}`,
-    };
+      return {
+        pcaRequestId: request.pcaRequestId,
+        pcaWorkPackageId: request.pcaWorkPackageId,
+        hermesSessionId: sessionId,
+        hermesResponseId: responseId,
+        status: "completed",
+        output,
+        providerUsage: body.usage ?? null,
+        auditRef,
+      };
+    } catch (error) {
+      const adapterError =
+        error instanceof HermesAdapterError
+          ? error
+          : new HermesAdapterError("hermes_execution_failed", "Hermes transport failed");
+      await this.recordAudit({
+        auditRef,
+        request,
+        outcome: adapterError.outcome,
+        httpStatus: adapterError.httpStatus,
+        startedAt,
+      });
+      throw adapterError;
+    }
+  }
+
+  private async recordAudit(fields: {
+    auditRef: string;
+    request: Partial<PcaHermesRequest>;
+    outcome: AuditOutcome;
+    hermesSessionId?: string;
+    hermesResponseId?: string;
+    httpStatus?: number;
+    startedAt: string;
+  }): Promise<void> {
+    await this.auditSink.record({
+      auditRef: fields.auditRef,
+      pcaRequestId: fields.request.pcaRequestId,
+      pcaWorkPackageId: fields.request.pcaWorkPackageId,
+      approvalRef: fields.request.approvalRef,
+      idempotencyKey: fields.request.idempotencyKey,
+      outcome: fields.outcome,
+      adapterRevision: "pca-hermes-adapter/0",
+      endpointLabel: "configured-hermes-api",
+      hermesSessionId: fields.hermesSessionId,
+      hermesResponseId: fields.hermesResponseId,
+      httpStatus: fields.httpStatus,
+      retryCount: 0,
+      startedAt: fields.startedAt,
+      completedAt: new Date().toISOString(),
+    });
   }
 
   private validate(request: PcaHermesRequest): void {
